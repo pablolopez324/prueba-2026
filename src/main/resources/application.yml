@@ -1,0 +1,47 @@
+spring:
+  application:
+    name: transferencias-cordillera
+  main:
+    web-application-type: reactive
+  r2dbc:
+    url: r2dbc:h2:file:///./.local/banco;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=1500
+    username: sa
+    password: ${DB_PASSWORD}
+    pool:
+      initial-size: 2
+      max-size: 12
+      max-acquire-time: 2s
+  sql:
+    init:
+      mode: always
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    default-property-inclusion: non_null
+  codec:
+    max-in-memory-size: 32KB
+server:
+  address: 127.0.0.1
+  port: 8080
+  error:
+    include-message: never
+    include-binding-errors: never
+    include-stacktrace: never
+  netty:
+    connection-timeout: 3s
+bank:
+  cursor-secret: ${CURSOR_SECRET}
+rci:
+  url: https://localhost:8443
+  api-key: ${RCI_API_KEY}
+  key-store: ${RCI_CLIENT_KEYSTORE}
+  trust-store: ${RCI_CLIENT_TRUSTSTORE}
+  store-password: ${RCI_STORE_PASSWORD}
+  worker-delay-ms: 1000
+logging:
+  level:
+    org.springframework.r2dbc: WARN
+    io.r2dbc: WARN
+    org.springframework.web: WARN
+    reactor.netty: WARN
