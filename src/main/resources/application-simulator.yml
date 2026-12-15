@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: simulador-rci
+  r2dbc:
+    url: r2dbc:h2:file:///./.local/rci;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=1500
+  sql:
+    init:
+      schema-locations: classpath:simulator-schema.sql
+      data-locations: optional:classpath:simulator-data.sql
+server:
+  port: 8443
+  ssl:
+    enabled: true
+    key-store: file:${RCI_SERVER_KEYSTORE}
+    key-store-type: PKCS12
+    key-store-password: ${RCI_STORE_PASSWORD}
+    trust-store: file:${RCI_SERVER_TRUSTSTORE}
+    trust-store-type: PKCS12
+    trust-store-password: ${RCI_STORE_PASSWORD}
+    client-auth: need

@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS rci_orders (
+    reference VARCHAR(16) PRIMARY KEY,
+    state VARCHAR(15) NOT NULL
+);
