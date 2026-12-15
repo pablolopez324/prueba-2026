@@ -15,6 +15,7 @@ spring:
     init:
       mode: always
   jackson:
+    property-naming-strategy: SNAKE_CASE
     deserialization:
       fail-on-unknown-properties: true
       accept-float-as-int: false
