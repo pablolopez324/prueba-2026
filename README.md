@@ -1,11 +1,15 @@
 # Banco Cordillera — transferencias interbancarias
 
-Implementacion funcional en **Java 17, Spring Boot WebFlux, Reactor, R2DBC y
-H2 persistente**. Sin interfaz grafica, JPA ni llamadas `block()`.
+Construí el servicio de transferencias del Banco Cordillera con **Java 17,
+Spring Boot WebFlux, Reactor, R2DBC y H2 persistente**. Separé las reglas del
+banco de HTTP, SQL y RCI mediante puertos y adaptadores. No agregué interfaz
+gráfica, autenticación propia ni un cuarto endpoint.
 
-**Etapa actual:** funcionalidad primero. Las pruebas unitarias y de contrato
-estan pendientes por solicitud del candidato; esta NO es todavia la entrega
-completa del enunciado.
+Los tres endpoints están implementados. La verificación automatizada actual
+ejecutó **224 casos: cero fallos, cero errores y cero omitidos**. Incluye reglas
+de negocio, contrato del cliente RCI y transacciones/concurrencia con H2 real.
+Los presupuestos de rendimiento se midieron localmente; no los presento como
+una certificación de producción ni como una prueba de carga mixta ERP/APP.
 
 ## Ejecutar localmente en Windows
 
@@ -14,7 +18,7 @@ Central la primera vez. No requiere Maven instalado ni Docker.
 
 Desde la raiz:
 ```powershell
-.\mvnw.cmd -DskipTests package
+.\mvnw.cmd package
 .\scripts\Initialize-Local.ps1
 ```
 
@@ -44,6 +48,70 @@ No ejecutar dos instancias sobre el mismo archivo H2.
 
 Si PowerShell bloquea scripts, revisar la politica corporativa antes de
 cambiarla; no se requiere desactivar seguridad de forma global.
+
+## Probar con un solo comando
+
+Desde la raíz, sin levantar el banco, el simulador ni Docker:
+
+```powershell
+.\mvnw.cmd test
+```
+
+Las pruebas usan fixtures ficticios y bases H2 en memoria. No leen certificados
+ni secretos locales. La última ejecución completa terminó con código 0:
+**224 pruebas, 0 fallos, 0 errores, 0 omitidas**.
+
+| Grupo | Casos | Qué compruebo |
+|---|---:|---|
+| Dominio | 46 | Las ocho cuentas iniciales, retenciones, GMF, redondeo, exención, montos y formatos inválidos. |
+| Casos de uso | 58 | Registro, cupo diario, idempotencia, consulta propia, reversión, fechas/cursor, despacho y fallos explícitos. |
+| Contrato HTTP del banco | 28 | JSON real, encabezados, validación, estados HTTP, máscaras y errores sin detalles del driver. |
+| Seguridad y admisión | 32 | Firma/alcance de cursores, vencimiento, cuotas exactas y liberación de capacidad por terminación, error o cancelación. |
+| Contrato del cliente RCI | 28 | Rutas, siete campos exactos, banco 0047, API key, ausencia de Idempotency-Key, estados, 404/409/503, JSON inválido y timeout. |
+| Integración H2 y aplicación WebFlux | 32 | Las veinte filas iniciales, saldos/libro, rollback, concurrencia real, leases y flujo HTTP con persistencia. |
+
+La prueba de contrato RCI de Maven usa el cliente y los codecs reales con
+transporte controlado. En la prueba completa de aplicación sustituyo solamente
+RCI: HTTP, configuración del banco, transacciones y H2 son reales. Para comprobar
+también el transporte, añadí la validación del JAR descrita a continuación.
+
+Para construir el JAR y ejecutar toda la validación del ciclo Maven:
+
+```powershell
+.\mvnw.cmd verify
+```
+
+### Probar el despliegue y los endpoints reales
+
+Con el JAR construido y la configuración local ya inicializada:
+
+```powershell
+.\scripts\Test-Runtime.ps1
+```
+
+Esta comprobación adicional requiere **Node.js 22+**, solo como cliente de
+pruebas, sin `npm install`. No es necesario para ejecutar el servicio ni para
+las 224 pruebas Maven. El script:
+
+1. Comprueba puertos libres e inicia el JAR real del banco y la RCI en
+   18080/18443, con bases en archivo aisladas de los datos habituales.
+2. Prueba los tres endpoints, identidad obligatoria, consultas ajenas,
+   validaciones, idempotencia concurrente y movimientos persistidos.
+3. Negocia mTLS real y comprueba que RCI rechaza conexiones sin certificado
+   y solicitudes sin API key. Verifica GET/POST/409 de la RCI.
+4. Comprueba aceptación, rechazo con reversión, lentitud de 8 segundos,
+   timeout antes/después de recepción, 503 y reconciliación.
+5. Detiene y reinicia ambos procesos; verifica que no se pierden la orden RCI,
+   la transferencia, la idempotencia ni el libro.
+6. Detiene únicamente sus propios procesos y elimina su directorio temporal,
+   incluso si falla. No borra la base habitual ni los certificados.
+
+Resultado verificado: **6 flujos pasan, 0 fallos, 0 omitidos**, código 0.
+Si los puertos están ocupados, usar por ejemplo:
+`.\scripts\Test-Runtime.ps1 -BankPort 28080 -RciPort 28443`.
+El simulador respeta el mantenimiento dominical de 00:00 a 02:00 Bogotá;
+ejecutar los flujos que esperan aceptación fuera de esa ventana.
+No se desactiva la validación TLS ni se usan credenciales versionadas.
 
 ## API y ejemplos
 
@@ -180,14 +248,27 @@ Worker -> caso de uso de despacho -> RCI -> finalizacion transaccional
 
 - `domain`: Account, Transfer, TransferOrder, Movement y errores de negocio.
 - `application`: TransferService, MovementService y DispatchTransfers.
-- `application.port`: ledger, unidad transaccional, RCI, fingerprint y cursores.
+- `application.port`: TransferLedger para el libro de transferencias,
+  MovementQueries para consultas y TransferQueue para el despacho; además,
+  unidad transaccional, RCI, fingerprint y cursores.
 - `infrastructure`: HTTP/seguridad, persistencia SQL, TLS/RCI, simulator y composicion.
 - Solo las tres entidades bancarias: accounts, transfers, movements.
   El simulador tiene su propia tabla externa de ordenes; no es una entidad bancaria.
 - Los casos de uso no conocen Spring; el dominio no conoce Reactor, SQL ni HTTP.
 - Politicas monetarias en Account; transporte y serializacion en adaptadores.
 
-## Verificacion de esta etapa
+La separación es deliberada: el controlador no decide saldos; el cliente RCI
+no revierte dinero; el worker no escribe directamente el libro. Cada caso de
+uso recibe solo el contrato que necesita. BankLedger compone los tres puertos
+para el adaptador SQL, pero los casos de uso no dependen de esa interfaz amplia.
+Spring compone las dependencias por constructor y el reloj es inyectable.
+
+En [DECISIONES.md](DECISIONES.md) dejé el recorrido de SOLID y una matriz del
+enunciado con evidencia y límites. No uso SOLID como sinónimo de crear una
+interfaz por clase: las separaciones responden a reglas, consultas y transporte
+que realmente cambian por motivos distintos.
+
+## Verificación funcional y presupuesto de rendimiento
 
 Compilacion:
 ```powershell
@@ -203,7 +284,9 @@ Resultados locales del 14 de diciembre de 2026:
 
 | Verificacion | Resultado |
 |---|---|
-| Maven package, sin suites aplazadas | Exit code 0 |
+| Maven test, suite completa | 224 casos, 0 fallos, 0 errores, 0 omitidos; exit code 0 |
+| Maven verify, construcción completa | 224 casos pasan; JAR ejecutable generado; exit code 0 |
+| Despliegue aislado del JAR, mTLS real y reinicio banco/RCI | 6 flujos pasan, 0 fallos, 0 omitidos; exit code 0 |
 | Flujos funcionales HTTP/RCI con mTLS | 38 comprobaciones correctas, exit code 0 |
 | Libro persistido y reinicios | Saldos, movimientos e idempotencia verificados; limite diario entre dos cuentas concurrentes |
 | POST, 60 intenciones nuevas, concurrencia 1, RCI indisponible | p95 13,98 ms; max 19,60 ms; exit code 0 |
@@ -253,19 +336,10 @@ la ventana (151.903 filas leidas). Se corrigio a busqueda por frontera del curso
 sin dos cotas superiores redundantes, y ORDER BY incluye el prefijo constante
 cuenta del indice. El plan final lee 201 filas, sin cambiar el orden observable.
 
-Pruebas automatizadas futuras, comando previsto:
-```powershell
-.\mvnw.cmd test
-```
-
-**Todavia no hay suites unitarias/de contrato**: ejecutar `test` ahora no
-constituye evidencia de pruebas. Proxima etapa: reglas de Account y casos
-de uso con Clock fijo; contrato mTLS/JSON/409/503/timeouts; integracion y
-concurrencia transaccional; reinicios y carga representativa.
-Las verificaciones de esta etapa tambien cubrieron timeout antes de recepcion,
+Las verificaciones funcionales también cubrieron timeout antes de recepción,
 503 sin reversion, limite de 120 solicitudes/min (la numero 121 devuelve 429),
 UUID canonico y coerciones JSON rechazadas. Fueron comprobaciones locales,
-no suites JUnit versionadas. Los procesos de verificacion se detuvieron y las
+distintas de las suites JUnit ahora versionadas. Los procesos de verificación se detuvieron y las
 bases sinteticas se eliminaron; banco y RCI iniciaran con sus semillas limpias.
 
 ## Documentacion
@@ -275,6 +349,8 @@ bases sinteticas se eliminaron; banco y RCI iniciaran con sus semillas limpias.
 - [RIESGOS.md](RIESGOS.md): probabilidad, impacto y mitigaciones.
 - [GUIA-EXTENSION.md](GUIA-EXTENSION.md): agregar consulta de saldo sin acoplar capas.
 
-No se hace push ni se versionan datos locales. Antes de operar en produccion:
+Conservo una historia de commits pequeños y descriptivos; no versiono datos
+locales ni hago push sin acordarlo. Antes de operar en producción:
 PostgreSQL y planes reales, gateway confiable, secretos y volumen cifrados,
-alertas de backlog/leases, conciliacion manual y pruebas completas.
+alertas de backlog/leases, conciliación manual, carga mixta y validación de
+rotación/revocación de certificados de producción.

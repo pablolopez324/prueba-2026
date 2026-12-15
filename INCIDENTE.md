@@ -1,5 +1,10 @@
 # Incidente del 1 de octubre de 2026
 
+Analicé el registro del enunciado antes de escoger la paginación. Mi conclusión
+es que el problema no fue simplemente el tráfico del día 1: fue el trabajo
+creciente de las descargas profundas y su efecto sobre recursos compartidos.
+Las líneas que cito corresponden al registro suministrado, no a logs nuevos.
+
 ## Cronologia y evidencia
 
 | Hora | Evidencia del registro | Interpretacion |
@@ -34,9 +39,18 @@ recorridas. Las 9.214 paginas de una cuenta explican mucho mas trabajo que el
 moderado aumento de rps. DB, conexiones y colas compartidas propagan la
 degradacion a usuarios de cuentas pequenas.
 
-La causa registrada como «pico de trafico» en linea 37 es insuficiente.
+Por eso no tomaría «pico de tráfico», registrado en la línea 37, como causa
+raíz suficiente. Que dos cargas tengan rps parecidos no significa que cuesten
+lo mismo: aquí importa cuántas filas se recorren para devolver cada página.
+
+No puedo demostrar con ese extracto si faltaban otros índices, el tamaño exacto
+del conjunto residente o cómo compartían conexiones las llamadas RCI. No
+necesito inventar esos datos para explicar la relación OFFSET/CPU/colas.
 
 ## Prevencion implementada
+
+Reflejé el diagnóstico en el acceso a datos y en la admisión, no solo en este
+documento:
 
 - `MovementService`: rango inclusivo de hasta 31 dias; historia de 13 meses;
   paginas de 1–200; sin numero de pagina ni conteo total.
@@ -69,5 +83,13 @@ el escenario local medido, NO una tabla global de 214 millones ni carga mixta
 ERP/APP. Los planes de PostgreSQL y el aislamiento bajo concurrencia siguen
 siendo una puerta obligatoria antes de produccion.
 
-Alertar por p95, conexiones ocupadas, 429/503, cola y antiguedad de
-transferencias pendientes; no registrar documentos ni cuentas completas.
+También añadí pruebas automatizadas de ventanas temporales, empates fecha/id,
+cursor alterado, aislamiento por cliente y recorrido sin duplicación. Las
+pruebas de H2 comprueban que una escritura posterior al inicio no entra en la
+descarga en curso. No confundo esas pruebas de corrección con la medición p95.
+
+Para operar lo vigilaría con p95, CPU de DB, filas leídas por página,
+conexiones/esperas, 429/503 y antigüedad de transferencias pendientes. Si reaparece
+latencia, revisaría primero el plan y el consumidor; no duplicaría el pool ni
+pondría caché sin evidencia. Los registros no deben contener documentos ni
+cuentas completas.

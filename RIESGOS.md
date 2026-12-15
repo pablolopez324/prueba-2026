@@ -1,5 +1,10 @@
 # Riesgos tecnicos
 
+Separé lo que ya mitigó el código de lo que todavía necesita operación o una
+validación de producción. La probabilidad es cualitativa para este contexto,
+no una frecuencia calculada. Considero crítico cualquier riesgo que pueda
+duplicar dinero, perderlo o exponer información de un cliente.
+
 | Riesgo | Probabilidad | Impacto | Mitigacion implementada / accion pendiente |
 |---|---|---|---|
 | Timeout despues de que RCI procesa | Alta: p99 8 s en franjas pico | Critico: duplicacion o perdida de dinero | Referencia persistida e inmutable; consultar antes de enviar; 409 obliga a reconciliar; no revertir por timeout. |
@@ -7,7 +12,7 @@
 | Reinicio entre debito y envio | Media | Critico | Debito, movimientos y fila pendiente en una transaccion; worker recupera filas tras reinicio. |
 | Reinicio despues de aceptacion externa | Media | Critico | GET de referencia detecta aceptacion; finalizacion local atomica e idempotente. |
 | Rechazo externo o worker concurrente | Media | Critico: doble reversion | Bloqueo de cuentas del cliente en orden consistente; recargar estado; revertir solo EN_PROCESO dentro de la transaccion. |
-| Limite diario o saldo bajo concurrencia | Alta | Critico | Serializar sobre todas las cuentas del documento; GMF incluido en disponible; EN_PROCESO consume cupo. Verificar con pruebas de concurrencia en segunda etapa. |
+| Limite diario o saldo bajo concurrencia | Alta | Critico | Bloqueos transaccionales sobre todas las cuentas del documento; GMF incluido en disponible; EN_PROCESO consume cupo. Pruebas H2 verifican saldo, claves simultáneas y límite agregado entre cuentas, incluido el valor exacto permitido. Revalidar en el motor productivo. |
 | RCI no resoluble durante dias | Media | Critico | Reintentos automaticos limitados a siete dias, muy por debajo de unicidad de 90 dias. No reenviar ni devolver dinero sin conciliacion manual. Pendiente alerta operativa y procedimiento bancario. |
 | Restaurar backup que reutilice secuencia | Baja | Critico | Conservar secuencia y referencias; reconciliar antes de reabrir escrituras. No reiniciar secuencias ni eliminar transferencias en produccion. |
 | Compromiso del gateway / header falsificado | Media | Critico | API ligada a loopback local. En produccion: red privada, mTLS gateway-servicio y eliminacion de headers enviados por usuarios antes de fijar identidad. |
@@ -18,4 +23,23 @@
 | Limites locales no coordinados entre replicas | Alta al escalar | Alto | Una instancia local documentada; trasladar cuota/bulkhead distribuido al gateway en produccion. |
 | Reintentos consumen tiempo de worker | Alta en caida de RCI | Alto | Cuatro llamadas simultaneas, timeouts de conexion/lectura/operacion, lote de ocho y backoff. Pendiente circuit breaker compartido y alerta de backlog. |
 | Modificaciones de datos mientras se recorre cursor | Media | Medio | Ventana cerrada al inicio y orden estable; las nuevas escrituras quedan para la siguiente descarga. No ofrece snapshot MVCC de importaciones retroactivas; no mutar historial ni importar atrasados durante conciliacion. |
-| Regresiones por pruebas aplazadas | Alta | Alto | Compilacion, 38 verificaciones funcionales y presupuesto local ahora; suites unitarias, contrato y carga mixta pendientes. No declarar cumplimiento final. |
+| Regresiones o falsa confianza por mocks | Media | Alto | 224 casos Maven, incluidos contrato e integración H2/WebFlux, y seis flujos contra el JAR real con mTLS y reinicio de ambos procesos. No afirmo cobertura exhaustiva: faltan carga mixta, revocación y restauraciones productivas. |
+
+## Qué priorizaría antes de producción
+
+1. **Conciliación de pendientes:** definir responsable, alerta antes de siete
+   días y procedimiento para resolver una referencia incierta. No agregué un
+   endpoint administrativo porque el enunciado limita la superficie pública.
+2. **Motor y carga reales:** repetir planes, bloqueos, rollback y presupuesto
+   con PostgreSQL y descargas ERP concurrentes con APP. H2 local no demuestra
+   el comportamiento de una tabla global de 214 millones de filas.
+3. **Secretos y perímetro:** vault/rotación, volumen y backups cifrados, canal
+   privado del gateway y cuotas coordinadas entre réplicas.
+4. **Integración verificable:** extender la comprobación mTLS del JAR a
+   vencimiento/revocación y cortes en todas las ventanas inciertas. Ya compruebo
+   certificado obligatorio, API key y reinicio de ambos procesos. El contrato
+   JSON de Maven no prueba por sí solo la identidad del servidor.
+
+No resolvería una operación incierta devolviendo dinero ni generando una nueva
+referencia. Prefiero dejar un pendiente visible que fabricar una certeza que
+puede convertirse en doble pago.
