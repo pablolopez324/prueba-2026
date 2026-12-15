@@ -10,6 +10,7 @@ import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
+import java.time.Clock;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 
@@ -20,9 +21,11 @@ public final class ClientAdmissionFilter implements WebFilter {
     private final ConcurrentHashMap<String, Window> clients = new ConcurrentHashMap<>();
     private final Semaphore capacity = new Semaphore(128);
     private final PageCursors digests;
+    private final Clock clock;
 
-    public ClientAdmissionFilter(PageCursors digests) {
+    public ClientAdmissionFilter(PageCursors digests, Clock clock) {
         this.digests = digests;
+        this.clock = clock;
     }
 
     private static final class Window {
@@ -61,7 +64,7 @@ public final class ClientAdmissionFilter implements WebFilter {
                     return Mono.error(new BusinessException("VALIDACION", "Se requiere Idempotency-Key UUID valido."));
                 }
             }
-            long minute = System.currentTimeMillis() / 60_000;
+            long minute = clock.millis() / 60_000;
             String digest = digests.scope(document, "admission");
             if (clients.size() >= 10_000) {
                 clients.entrySet().removeIf(entry -> entry.getValue().minute < minute - 1
