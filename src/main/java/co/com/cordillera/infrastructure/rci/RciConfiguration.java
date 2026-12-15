@@ -2,7 +2,7 @@ package co.com.cordillera.infrastructure.rci;
 
 import co.com.cordillera.application.DispatchTransfers;
 import co.com.cordillera.application.TransferService;
-import co.com.cordillera.application.port.BankLedger;
+import co.com.cordillera.application.port.TransferQueue;
 import co.com.cordillera.application.port.ClearingNetwork;
 import io.netty.channel.ChannelOption;
 import io.netty.handler.ssl.SslContext;
@@ -74,7 +74,7 @@ public class RciConfiguration {
     }
 
     @Bean
-    DispatchTransfers dispatcher(BankLedger ledger, ClearingNetwork network, TransferService transfers, Clock clock) {
+    DispatchTransfers dispatcher(TransferQueue ledger, ClearingNetwork network, TransferService transfers, Clock clock) {
         return new DispatchTransfers(ledger, network, transfers, clock);
     }
 }

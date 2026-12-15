@@ -2,7 +2,8 @@ package co.com.cordillera.infrastructure.config;
 
 import co.com.cordillera.application.TransferService;
 import co.com.cordillera.application.MovementService;
-import co.com.cordillera.application.port.BankLedger;
+import co.com.cordillera.application.port.TransferLedger;
+import co.com.cordillera.application.port.MovementQueries;
 import co.com.cordillera.application.port.OrderFingerprint;
 import co.com.cordillera.application.port.PageCursors;
 import co.com.cordillera.application.port.UnitOfWork;
@@ -35,12 +36,12 @@ public class BankConfiguration {
     }
 
     @Bean
-    TransferService transferService(BankLedger ledger, UnitOfWork work, OrderFingerprint fingerprint, Clock clock) {
+    TransferService transferService(TransferLedger ledger, UnitOfWork work, OrderFingerprint fingerprint, Clock clock) {
         return new TransferService(ledger, work, fingerprint, clock);
     }
 
     @Bean
-    MovementService movementService(BankLedger ledger, PageCursors cursors, Clock clock) {
+    MovementService movementService(MovementQueries ledger, PageCursors cursors, Clock clock) {
         return new MovementService(ledger, cursors, clock);
     }
 }

@@ -1,6 +1,6 @@
 package co.com.cordillera.application;
 
-import co.com.cordillera.application.port.BankLedger;
+import co.com.cordillera.application.port.MovementQueries;
 import co.com.cordillera.application.port.PageCursors;
 import co.com.cordillera.application.port.PageCursors.Cursor;
 import co.com.cordillera.domain.BusinessException;
@@ -16,11 +16,11 @@ import java.util.List;
 
 public final class MovementService {
     public record Page(List<Movement> movements, String nextCursor) { }
-    private final BankLedger ledger;
+    private final MovementQueries ledger;
     private final PageCursors cursors;
     private final Clock clock;
 
-    public MovementService(BankLedger ledger, PageCursors cursors, Clock clock) {
+    public MovementService(MovementQueries ledger, PageCursors cursors, Clock clock) {
         this.ledger = ledger;
         this.cursors = cursors;
         this.clock = clock;

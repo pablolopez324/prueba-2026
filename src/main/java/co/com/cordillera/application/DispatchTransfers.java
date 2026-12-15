@@ -1,6 +1,6 @@
 package co.com.cordillera.application;
 
-import co.com.cordillera.application.port.BankLedger;
+import co.com.cordillera.application.port.TransferQueue;
 import co.com.cordillera.application.port.ClearingNetwork;
 import co.com.cordillera.domain.Transfer;
 import org.slf4j.Logger;
@@ -16,12 +16,12 @@ import java.util.concurrent.ThreadLocalRandom;
 
 public final class DispatchTransfers {
     private static final Logger LOG = LoggerFactory.getLogger(DispatchTransfers.class);
-    private final BankLedger ledger;
+    private final TransferQueue ledger;
     private final ClearingNetwork network;
     private final TransferService transfers;
     private final Clock clock;
 
-    public DispatchTransfers(BankLedger ledger, ClearingNetwork network, TransferService transfers, Clock clock) {
+    public DispatchTransfers(TransferQueue ledger, ClearingNetwork network, TransferService transfers, Clock clock) {
         this.ledger = ledger;
         this.network = network;
         this.transfers = transfers;

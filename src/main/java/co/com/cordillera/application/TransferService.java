@@ -1,6 +1,6 @@
 package co.com.cordillera.application;
 
-import co.com.cordillera.application.port.BankLedger;
+import co.com.cordillera.application.port.TransferLedger;
 import co.com.cordillera.application.port.OrderFingerprint;
 import co.com.cordillera.application.port.UnitOfWork;
 import co.com.cordillera.domain.Account;
@@ -17,12 +17,12 @@ import java.util.UUID;
 
 public final class TransferService {
     public static final ZoneId BANK_ZONE = ZoneId.of("America/Bogota");
-    private final BankLedger ledger;
+    private final TransferLedger ledger;
     private final UnitOfWork transactions;
     private final OrderFingerprint fingerprint;
     private final Clock clock;
 
-    public TransferService(BankLedger ledger, UnitOfWork transactions, OrderFingerprint fingerprint, Clock clock) {
+    public TransferService(TransferLedger ledger, UnitOfWork transactions, OrderFingerprint fingerprint, Clock clock) {
         this.ledger = ledger;
         this.transactions = transactions;
         this.fingerprint = fingerprint;
