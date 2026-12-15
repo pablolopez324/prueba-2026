@@ -5,7 +5,6 @@ import co.com.cordillera.application.TransferService;
 import co.com.cordillera.domain.Transfer;
 import co.com.cordillera.domain.TransferOrder;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -43,7 +42,7 @@ public final class BankController {
                               @NotNull @Pattern(regexp = "\\d{4}") String bancoDestino,
                               @NotNull @Pattern(regexp = "\\d{8,20}") String cuentaDestino,
                               @NotNull @Size(max = 30) String documentoDestino,
-                              @NotNull @Min(1) @Max(500_000_000) Long valor,
+                              @NotNull @Min(1) Long valor,
                               @NotNull @Size(max = 60) String descripcion) {
         TransferOrder toOrder() {
             return new TransferOrder(cuentaOrigen, bancoDestino, cuentaDestino, documentoDestino, valor, descripcion);

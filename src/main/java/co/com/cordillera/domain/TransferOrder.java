@@ -8,7 +8,7 @@ public record TransferOrder(String sourceAccount, String destinationBank, String
                 || "0047".equals(destinationBank)
                 || destinationAccount == null || !destinationAccount.matches("\\d{8,20}")
                 || destinationDocument == null || !destinationDocument.matches("(CC \\d{5,15}|NIT \\d{5,15}-\\d)")
-                || amount <= 0 || amount > 500_000_000L
+                || amount <= 0
                 || description == null || description.length() > 60) {
             throw new BusinessException("VALIDACION", "Los datos de la transferencia no son validos.");
         }

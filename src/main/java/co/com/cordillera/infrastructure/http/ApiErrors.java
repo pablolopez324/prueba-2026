@@ -40,6 +40,7 @@ public final class ApiErrors implements WebExceptionHandler {
             status = switch (business.code()) {
                 case "CUENTA_AJENA" -> HttpStatus.FORBIDDEN;
                 case "NO_ENCONTRADA" -> HttpStatus.NOT_FOUND;
+                case "NO_AUTORIZADO" -> HttpStatus.UNAUTHORIZED;
                 case "IDEMPOTENCIA_CONFLICTO" -> HttpStatus.CONFLICT;
                 case "DEMASIADAS_SOLICITUDES" -> HttpStatus.TOO_MANY_REQUESTS;
                 case "VALIDACION" -> HttpStatus.BAD_REQUEST;
@@ -57,7 +58,9 @@ public final class ApiErrors implements WebExceptionHandler {
             body = new ErrorBody(database ? "NO_DISPONIBLE" : "ERROR_INTERNO",
                     "No fue posible procesar la solicitud. Referencia: " + incident);
             // Driver exceptions can contain SQL parameters; never log their message or stack trace.
-            LOG.error("Solicitud fallida incidente={} tipo={}", incident, error.getClass().getSimpleName());
+            StackTraceElement origin = error.getStackTrace().length == 0 ? null : error.getStackTrace()[0];
+            LOG.error("Solicitud fallida incidente={} tipo={} origen={}",
+                    incident, error.getClass().getSimpleName(), origin);
         }
         exchange.getResponse().setStatusCode(status);
         exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);

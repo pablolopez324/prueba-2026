@@ -21,7 +21,7 @@ public interface BankLedger {
     Mono<Void> adjustBalance(String account, long delta);
     Mono<Void> addMovement(String account, Instant time, String type, long amount, String reference);
     Mono<Void> finish(UUID id, Transfer.State state, String reason);
-    Flux<Movement> movements(String account, Instant from, Instant until, Instant beforeTime,
+    Flux<Movement> movements(String account, Instant from, Instant beforeTime,
                              long beforeId, int limit);
     Flux<Transfer> pending(Instant now, Instant oldest, int limit);
     Mono<Boolean> claim(UUID id, Instant now, Instant until);

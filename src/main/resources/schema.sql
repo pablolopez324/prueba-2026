@@ -39,7 +39,7 @@ CREATE INDEX IF NOT EXISTS ix_transfers_daily ON transfers(client_document, busi
 CREATE INDEX IF NOT EXISTS ix_transfers_pending ON transfers(status, next_attempt, locked_until);
 
 CREATE TABLE IF NOT EXISTS movements (
-    id BIGINT PRIMARY KEY DEFAULT NEXT VALUE FOR movement_id,
+    id BIGINT DEFAULT NEXT VALUE FOR movement_id PRIMARY KEY,
     account_number VARCHAR(20) NOT NULL REFERENCES accounts(number),
     occurred_at TIMESTAMP WITH TIME ZONE NOT NULL,
     type VARCHAR(35) NOT NULL,

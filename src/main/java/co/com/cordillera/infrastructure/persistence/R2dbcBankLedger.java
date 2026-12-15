@@ -20,7 +20,7 @@ import java.util.UUID;
 
 @Repository
 @Profile("!simulator")
-public final class R2dbcBankLedger implements BankLedger {
+public class R2dbcBankLedger implements BankLedger {
     private final DatabaseClient db;
 
     public R2dbcBankLedger(DatabaseClient db) {
@@ -54,14 +54,14 @@ public final class R2dbcBankLedger implements BankLedger {
     @Override
     public Mono<Long> dailyTotal(String document, LocalDate date, Instant start, Instant end) {
         return db.sql("""
-                SELECT
+                SELECT CAST(
                   (SELECT COALESCE(SUM(amount),0) FROM transfers
                    WHERE client_document=:doc AND business_date=:day AND status <> 'RECHAZADA')
                   + (SELECT COALESCE(-SUM(m.amount),0) FROM movements m
                      JOIN accounts a ON a.number=m.account_number
                      WHERE a.document=:doc AND m.type='TRANSFERENCIA_ENVIADA'
                      AND m.occurred_at>=:start AND m.occurred_at<:end
-                     AND NOT EXISTS (SELECT 1 FROM transfers t WHERE t.reference=m.reference)) AS total
+                     AND NOT EXISTS (SELECT 1 FROM transfers t WHERE t.reference=m.reference)) AS BIGINT) AS total
                 """).bind("doc", document).bind("day", date)
                 .bind("start", utc(start)).bind("end", utc(end))
                 .map((r, m) -> r.get("total", Long.class)).one();
@@ -75,7 +75,7 @@ public final class R2dbcBankLedger implements BankLedger {
 
     @Override
     public Mono<Void> insertTransfer(Transfer t) {
-        return db.sql("""
+        return requireOne(db.sql("""
                 INSERT INTO transfers(id,client_document,idempotency_key,request_hash,reference,
                 source_account,destination_bank,destination_account,destination_document,description,
                 amount,gmf,status,created_at,business_date,next_attempt,locked_until)
@@ -86,22 +86,22 @@ public final class R2dbcBankLedger implements BankLedger {
                 .bind("bank", t.order().destinationBank()).bind("dest", t.order().destinationAccount())
                 .bind("destdoc", t.order().destinationDocument()).bind("description", t.order().description())
                 .bind("amount", t.order().amount()).bind("gmf", t.gmf()).bind("created", utc(t.createdAt()))
-                .bind("day", t.businessDate()).fetch().rowsUpdated().then();
+                .bind("day", t.businessDate()).fetch().rowsUpdated(), "insertar transferencia");
     }
 
     @Override
     public Mono<Void> adjustBalance(String account, long delta) {
-        return db.sql("UPDATE accounts SET balance=balance+:delta WHERE number=:account")
-                .bind("delta", delta).bind("account", account).fetch().rowsUpdated().then();
+        return requireOne(db.sql("UPDATE accounts SET balance=balance+:delta WHERE number=:account")
+                .bind("delta", delta).bind("account", account).fetch().rowsUpdated(), "actualizar saldo");
     }
 
     @Override
     public Mono<Void> addMovement(String account, Instant time, String type, long amount, String reference) {
-        return db.sql("""
+        return requireOne(db.sql("""
                 INSERT INTO movements(account_number,occurred_at,type,amount,reference)
                 VALUES(:account,:time,:type,:amount,:ref)
                 """).bind("account", account).bind("time", utc(time)).bind("type", type)
-                .bind("amount", amount).bind("ref", reference).fetch().rowsUpdated().then();
+                .bind("amount", amount).bind("ref", reference).fetch().rowsUpdated(), "insertar movimiento");
     }
 
     @Override
@@ -110,19 +110,19 @@ public final class R2dbcBankLedger implements BankLedger {
                 UPDATE transfers SET status=:state,rejection_reason=:reason
                 WHERE id=:id AND status='EN_PROCESO'
                 """).bind("state", state.name()).bind("id", id);
-        return (reason == null ? query.bindNull("reason", String.class) : query.bind("reason", reason))
-                .fetch().rowsUpdated().then();
+        return requireOne((reason == null ? query.bindNull("reason", String.class) : query.bind("reason", reason))
+                .fetch().rowsUpdated(), "finalizar transferencia");
     }
 
     @Override
-    public Flux<Movement> movements(String account, Instant from, Instant until, Instant beforeTime,
+    public Flux<Movement> movements(String account, Instant from, Instant beforeTime,
                                     long beforeId, int limit) {
         return db.sql("""
                 SELECT id,occurred_at,type,amount,reference FROM movements
-                WHERE account_number=:account AND occurred_at>=:start AND occurred_at<:end
-                  AND (occurred_at<:before OR (occurred_at=:before AND id<:id))
-                ORDER BY occurred_at DESC,id DESC LIMIT :limit
-                """).bind("account", account).bind("start", utc(from)).bind("end", utc(until))
+                WHERE account_number=:account AND occurred_at>=:start
+                  AND occurred_at<=:before AND (occurred_at,id)<(:before,:id)
+                ORDER BY account_number,occurred_at DESC,id DESC LIMIT :limit
+                """).bind("account", account).bind("start", utc(from))
                 .bind("before", utc(beforeTime)).bind("id", beforeId).bind("limit", limit)
                 .map((r, m) -> new Movement(r.get("id", Long.class), instant(r, "occurred_at"),
                         r.get("type", String.class), r.get("amount", Long.class), r.get("reference", String.class)))
@@ -149,7 +149,7 @@ public final class R2dbcBankLedger implements BankLedger {
 
     @Override
     public Mono<Void> retryLater(UUID id, Instant nextAttempt) {
-        return db.sql("UPDATE transfers SET next_attempt=:next WHERE id=:id AND status='EN_PROCESO'")
+        return db.sql("UPDATE transfers SET next_attempt=:next,locked_until=:next WHERE id=:id AND status='EN_PROCESO'")
                 .bind("next", utc(nextAttempt)).bind("id", id).fetch().rowsUpdated().then();
     }
 
@@ -157,6 +157,11 @@ public final class R2dbcBankLedger implements BankLedger {
         return new Account(r.get("number", String.class), r.get("document", String.class),
                 r.get("type", String.class), r.get("balance", Long.class), r.get("held", Long.class),
                 Boolean.TRUE.equals(r.get("gmf_exempt", Boolean.class)), r.get("status", String.class));
+    }
+
+    private static Mono<Void> requireOne(Mono<Long> count, String operation) {
+        return count.flatMap(rows -> rows == 1 ? Mono.empty()
+                : Mono.error(new IllegalStateException("Se esperaba una fila al " + operation + ".")));
     }
 
     private static Transfer transfer(Row r) {

@@ -12,7 +12,6 @@ import reactor.core.publisher.Mono;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 @Order(-10)
@@ -27,12 +26,20 @@ public final class ClientAdmissionFilter implements WebFilter {
     }
 
     private static final class Window {
-        private final long minute;
-        private final AtomicInteger requests = new AtomicInteger();
+        private volatile long minute;
+        private int requests;
         private final Semaphore active = new Semaphore(4);
 
         private Window(long minute) {
             this.minute = minute;
+        }
+
+        private synchronized boolean admit(long currentMinute) {
+            if (minute != currentMinute) {
+                minute = currentMinute;
+                requests = 0;
+            }
+            return ++requests <= 120;
         }
     }
 
@@ -48,17 +55,23 @@ public final class ClientAdmissionFilter implements WebFilter {
             if (document == null || !document.matches("(CC \\d{5,15}|NIT \\d{5,15}-\\d)")) {
                 return Mono.error(new BusinessException("VALIDACION", "Se requiere un documento de cliente valido."));
             }
+            if ("POST".equals(exchange.getRequest().getMethod().name())) {
+                String key = exchange.getRequest().getHeaders().getFirst("Idempotency-Key");
+                if (key == null || !key.matches("[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")) {
+                    return Mono.error(new BusinessException("VALIDACION", "Se requiere Idempotency-Key UUID valido."));
+                }
+            }
             long minute = System.currentTimeMillis() / 60_000;
             String digest = digests.scope(document, "admission");
             if (clients.size() >= 10_000) {
-                clients.entrySet().removeIf(entry -> entry.getValue().minute < minute - 1);
+                clients.entrySet().removeIf(entry -> entry.getValue().minute < minute - 1
+                        && entry.getValue().active.availablePermits() == 4);
                 if (!clients.containsKey(digest) && clients.size() >= 10_000) {
                     return rejected();
                 }
             }
-            Window window = clients.compute(digest,
-                    (key, old) -> old == null || old.minute != minute ? new Window(minute) : old);
-            if (window.requests.incrementAndGet() > 120 || !window.active.tryAcquire()) {
+            Window window = clients.computeIfAbsent(digest, key -> new Window(minute));
+            if (!window.admit(minute) || !window.active.tryAcquire()) {
                 return rejected();
             }
             if (!capacity.tryAcquire()) {

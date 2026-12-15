@@ -32,7 +32,7 @@ public final class MovementService {
                 .switchIfEmpty(Mono.error(new BusinessException("CUENTA_AJENA", "La cuenta no pertenece al cliente.")))
                 .flatMap(owned -> {
                     Cursor cursor = cursor(document, account, from, to, size, token);
-                    return ledger.movements(account, cursor.from(), cursor.until(), cursor.beforeTime(),
+                    return ledger.movements(account, cursor.from(), cursor.beforeTime(),
                                     cursor.beforeId(), cursor.size() + 1)
                             .collectList().map(rows -> {
                                 boolean more = rows.size() > cursor.size();
@@ -74,7 +74,7 @@ public final class MovementService {
             until = now;
         }
         return new Cursor(scope, start.atStartOfDay(TransferService.BANK_ZONE).toInstant(), until,
-                until, Long.MAX_VALUE, pageSize, now.plus(Duration.ofMinutes(15)));
+                until, Long.MIN_VALUE, pageSize, now.plus(Duration.ofMinutes(15)));
     }
 
     private static BusinessException invalid(String message) {
