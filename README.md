@@ -348,6 +348,8 @@ bases sinteticas se eliminaron; banco y RCI iniciaran con sus semillas limpias.
 - [INCIDENTE.md](INCIDENTE.md): cronologia, causa raiz y prevencion.
 - [RIESGOS.md](RIESGOS.md): probabilidad, impacto y mitigaciones.
 - [GUIA-EXTENSION.md](GUIA-EXTENSION.md): agregar consulta de saldo sin acoplar capas.
+- [MEJORAS-FUTURAS.md](MEJORAS-FUTURAS.md): evolución propuesta hacia PostgreSQL,
+  caché, observabilidad, seguridad y operación productiva.
 
 Conservo una historia de commits pequeños y descriptivos; no versiono datos
 locales ni hago push sin acordarlo. Antes de operar en producción:
