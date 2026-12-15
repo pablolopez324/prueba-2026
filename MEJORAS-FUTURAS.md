@@ -113,6 +113,48 @@ El gateway sería la única entrada al servicio, con un canal autenticado hacia
 el banco. Eliminaría cualquier encabezado de identidad enviado por el usuario
 antes de establecer `X-Cliente-Documento`.
 
+### Autenticación con OAuth 2.0 / OpenID Connect y JWT
+
+Como evolución de seguridad integraría un proveedor de identidad mediante
+OAuth 2.0 / OpenID Connect, usando access tokens JWT firmados cuando ese sea
+el formato emitido para la API. No construiría un emisor de tokens ni una
+gestión de contraseñas propios dentro del servicio de transferencias.
+
+El enunciado actual delega la autenticación al gateway y el servicio confía
+en el encabezado que este establece. Mantendría ese contrato en la entrega:
+JWT sería una evolución del perímetro, no un requisito pendiente del alcance
+actual ni un motivo para agregar ahora endpoints de login.
+
+Para incorporarlo:
+
+- Validaría firma, emisor, audiencia, expiración y fecha de validez, con
+  algoritmos permitidos explícitamente y rotación de claves mediante JWKS.
+  Decodificar el token no equivale a validar su autenticidad.
+- El gateway establecería la identidad a partir de un token válido y de su
+  relación con el cliente bancario; nunca de un documento enviado libremente
+  por el consumidor.
+- Definiría permisos de lectura y registro de transferencias. Tener un token
+  válido o un permiso general no autorizaría consultar cuentas ajenas:
+  conservaría la validación de titularidad en los casos de uso.
+- Si el diseño exige validar también el token en el servicio, usaría Spring
+  Security OAuth2 Resource Server compatible con WebFlux. Acordaría antes el
+  cambio de contrato y no confiaría simultáneamente en dos identidades que
+  puedan contradecirse.
+- Usaría tokens de acceso cortos y dejaría renovación, cierre de sesión y
+  políticas de revocación en el proveedor de identidad. Definiría cómo
+  responder ante una credencial comprometida; un JWT no queda revocado
+  automáticamente por cerrar una sesión.
+- No incluiría saldos, cuentas ni datos innecesarios en los claims. Un JWT
+  firmado no implica contenido cifrado; nunca registraría tokens completos,
+  encabezados Authorization ni secretos.
+
+**Cómo lo probaría:** token ausente, vencido, con firma alterada, emisor o
+audiencia incorrectos, permisos insuficientes, rotación de claves y acceso a
+cuentas de otro cliente. Distinguiría 401 por autenticación inválida de 403
+por falta de permisos; conservaría la política de no revelar existencia de
+transferencias ajenas. El token válido también debe permitir completar el
+flujo autorizado sin cambiar sus garantías de idempotencia.
+
 Al escalar, coordinaría las cuotas por cliente en el gateway o en un mecanismo
 distribuido. Los límites actuales en memoria seguirían sirviendo como protección
 local, pero no representarían una cuota global entre réplicas.
@@ -179,13 +221,115 @@ la API transaccional. Sería una ampliación de producto, no un endpoint ya incl
 en un perfil de carga documentado, sin duplicados, pérdida de movimientos ni
 agotamiento de recursos por un solo consumidor.
 
+## 8. Formalizar pruebas de aceptación con negocio
+
+Además de las pruebas técnicas existentes, acordaría escenarios de aceptación
+con negocio y QA. Su objetivo sería demostrar que el servicio resuelve la
+operación bancaria esperada, no solamente que responde un HTTP 200 o 202.
+
+Los describiría en formato Dado/Cuando/Entonces, vinculados a cada regla del
+enunciado. Podrían automatizarse con JUnit y clientes HTTP; evaluaría Cucumber
+solo si el equipo necesita mantener esos escenarios en Gherkin. La herramienta
+no sustituye acordar los resultados esperados.
+
+| Escenario | Resultado observable esperado |
+|---|---|
+| Transferencia válida con GMF | Registro EN_PROCESO, un débito del valor y otro del GMF con igual referencia; COMPLETADA tras aceptación RCI. |
+| Cuenta exenta o con retenciones | No se cobra GMF a la exenta; el dinero retenido no se puede transferir. |
+| Reintento por pérdida de respuesta | La misma clave y cuerpo recuperan la misma transferencia, sin débito adicional. |
+| Misma clave con otro destinatario o valor | Conflicto explícito y libro sin cambios adicionales. |
+| App y web transfieren desde cuentas del mismo cliente | Respetan juntas el saldo disponible y el límite diario del documento. |
+| RCI rechaza | Estado RECHAZADA y devolución exacta del valor y GMF, una sola vez. |
+| RCI demora o falla después de recibir | No se presupone rechazo; se consulta la referencia y se conserva la consistencia. |
+| ERP recorre movimientos y hay nuevas escrituras | Orden estable, sin repetir filas, y respeto de la frontera temporal de la descarga. |
+| Cliente intenta leer información ajena | No obtiene datos, aunque su identidad esté autenticada correctamente. |
+| Reinicio entre registro y finalización | El trabajo pendiente se recupera sin perder ni duplicar dinero. |
+
+Ejemplo de un escenario que negocio podría revisar:
+
+> **Dado** un cliente con 1.000.000 disponibles en una cuenta no exenta,
+>
+> **cuando** transfiere 250.000 y la RCI rechaza la orden,
+>
+> **entonces** se registran el débito de 250.000 y el GMF de 1.000, sus dos
+> reversiones con la misma referencia y el estado RECHAZADA; el saldo final
+> vuelve a 1.000.000. Repetir la solicitud no genera otros movimientos.
+
+Estas pruebas usarían identidades y datos sintéticos aislados, el servicio
+desplegado y la RCI simulada con fallos controlados. Comprobarían tanto la
+respuesta como los efectos persistidos, con esperas acotadas para la
+finalización asíncrona, sin sleeps arbitrarios.
+
+**Cuándo las daría por listas:** cuando los escenarios acordados tengan
+trazabilidad con requisitos, resultados reproducibles y ninguna diferencia
+monetaria pendiente de explicar. Esta sería una ampliación de la evidencia
+actual: ya existen pruebas de reglas, contrato e integración y seis flujos
+automatizados contra el JAR.
+
+## 9. Ampliar las pruebas de performance
+
+Mantendría la medición ligera disponible y agregaría una batería repetible con
+una herramienta como k6 o Gatling. La ejecutaría contra PostgreSQL y el artefacto
+desplegado, con un generador de carga separado y recursos documentados, para
+no confundir un límite del cliente de pruebas con uno del servicio.
+
+### Perfiles que mediría
+
+- **Carga habitual:** mezcla de registros y consultas APP/WEB con descargas ERP,
+  usando cuentas pequeñas y cuentas de entre 600.000 y dos millones de movimientos.
+- **Carga creciente:** incremento gradual de usuarios o tasa de llegada hasta
+  identificar el punto de saturación, sin fijar una capacidad comercial antes
+  de medirla.
+- **Picos:** aumentos bruscos y recuperación posterior; verificaría las cuotas
+  y que un ERP no impida operar a otros clientes.
+- **Duración prolongada:** carga sostenida para detectar crecimiento de memoria,
+  conexiones no liberadas y acumulación de transferencias pendientes.
+- **Dependencia degradada:** RCI con respuestas de 900 ms, 8 segundos, 503 y
+  timeouts antes/después de recepción. Observaría el despacho y su recuperación.
+- **Caché fría, caliente y caída:** si se incorpora caché, compararía los tres
+  escenarios y la tasa real de aciertos con la línea base sin caché.
+
+Usaría claves nuevas para medir el costo de registrar transferencias y una
+proporción explícita de reintentos para medir idempotencia. Repetir siempre
+la misma clave o consultar solo la primera página daría resultados engañosos.
+Los clientes sintéticos tendrían saldos y cupos suficientes para el escenario;
+los rechazos de negocio intencionales se medirían por separado.
+
+### Métricas y criterios de salida
+
+- POST p95 ≤ 800 ms y movimientos p95 ≤ 300 ms para la mezcla y el volumen
+  acordados. Separaría resultados por endpoint y tipo de cuenta para que un
+  promedio global no oculte las cuentas masivas.
+- p99, throughput, errores inesperados, latencia de adquisición de conexiones,
+  CPU, memoria, pausas GC y trabajo SQL por página.
+- Respuestas 429 esperadas al exceder cuota, distinguiéndolas de errores
+  inesperados y mostrando también qué proporción de solicitudes fue rechazada.
+  No declararía éxito ocultando solicitudes lentas o fallidas.
+- Tiempo desde el 202 hasta el estado terminal y antigüedad del backlog.
+  Responder rápido el POST no demuestra que la transferencia termine rápido;
+  acordaría un objetivo separado para esa finalización según el escenario RCI.
+- Ausencia de doble débito, doble reversión y diferencias de conciliación antes
+  y después de la carga. Rendimiento no justifica relajar esas invariantes.
+
+Cada informe incluiría commit, entorno, volumen, mezcla, calentamiento,
+duración, concurrencia/tasa de llegada y resultados de todas las solicitudes.
+Ejecutaría una comprobación corta en CI y reservaría estrés y duración prolongada
+para un entorno aislado, nunca contra clientes o dinero reales.
+
+**Cuándo las daría por listas:** cuando el perfil acordado cumpla los umbrales,
+el sistema recupere su comportamiento tras los picos/fallos y el libro cierre
+sin diferencias. Si no cumple, conservaría el resultado fallido como evidencia
+y corregiría el cuello de botella antes de afirmar mayor capacidad.
+
 ## Orden en que abordaría las mejoras
 
 | Prioridad | Mejora | Motivo |
 |---|---|---|
 | Alta | PostgreSQL, migraciones y restauración probada | Validar el libro en el motor productivo y proteger su recuperación. |
 | Alta | Observabilidad, conciliación y secretos | Poder operar pendientes e incidentes con seguridad. |
-| Alta | CI y pruebas de concurrencia/carga real | Detectar regresiones antes de desplegar. |
+| Alta | Aceptación con negocio y trazabilidad | Validar resultados bancarios completos, no solo respuestas HTTP. |
+| Alta | CI y pruebas de performance/concurrencia real | Detectar regresiones y conocer la capacidad antes de desplegar. |
+| Alta antes de exposición productiva | OAuth 2.0 / OIDC y JWT en el perímetro | Integrar identidad y permisos sin sustituir la titularidad ni el contrato actual del gateway. |
 | Media | Cuotas distribuidas y circuit breaker | Acompañar el escalado y las fallas prolongadas de RCI. |
 | Condicionada a mediciones | Caché | Reducir lecturas repetidas sin ocultar consultas costosas ni datos obsoletos. |
 | Condicionada al volumen | Broker, particionamiento y exportaciones | Resolver necesidades demostradas, no agregar infraestructura por anticipación. |
